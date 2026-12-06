@@ -26,7 +26,8 @@ CORS(app)
 # ====================== ڕێکخستنی Gemini و کاتی خۆکار ======================
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip()
-AUTO_LEARN_INTERVAL_SECONDS = 2 * 3600  # هەر ٢ کاتژمێر جارێک (7200 چرکە)
+AUTO_LEARN_INTERVAL_SECONDS = 10 * 60  # هەر ١٠ دەقیقە جارێک (600 چرکە)
+MAX_TASKS = 10
 
 gemini_client = None
 if genai and GEMINI_API_KEY:
@@ -111,9 +112,9 @@ responses = {
     "good_evening": "ئێوارە تۆش باش! چۆن دەتوانم یارمەتیت بدەم؟",
     "good_night": "شەوی تۆش شاد و ئارام بێت!",
     "how_are_you": "من باشم، سوپاس! تۆ چۆنیت؟ چ پرسیارێکت هەیە؟",
-    "name": "من چاتبۆتی زیرەکی کوردیم بە سیستەمی تۆڕی دەماری (Neuron) و Gemini API؛ هەموو ٢ کاتژمێر جارێک خۆم نوێ دەکەمەوە.",
+    "name": "من چاتبۆتی زیرەکی کوردیم بە سیستەمی تۆڕی دەماری (Neuron) و Gemini API؛ هەموو ١٠ دەقیقە جارێک ئەرکەکان دەپشکنم.",
     "thanks": "بە هیچ! هەمیشە لە خزمەتدام.",
-    "help": "دەتوانیت هەر پرسیارێکی زانستی یان گشتیم لێ بکەیت، یان بنووسیت «دەربارەی مێژووی کورد فێرببە».",
+    "help": "دەتوانیت هەر پرسیارێکی زانستی یان گشتیم لێ بکەیت، یان لە (ئەرکەکان) تا ١٠ ئەرک بنووسیت تا بەدوایاندا بگەڕێم.",
     "computer": "کۆمپیوتەر ئامێرێکی ئەلیکترۆنییە بۆ پرۆسەکردن و هەڵگرتنی زانیاری.",
     "python": "پایثۆن زمانێکی پرۆگرامسازی بەهێز و ئاسانە کە بۆ زیرەکی دەستکرد و وێب بەکاردێت.",
     "goodbye": "بای بای! کاتێکی خۆش.",
@@ -137,6 +138,7 @@ store = {
         "کوانتۆم میکانیک",
         "پایثۆن",
     ],
+    "tasks": [],
     "last_auto_run": None,
     "rotation_index": 0,
     "change_log": [],
@@ -179,6 +181,9 @@ def load_data():
         topics = raw.get("auto_topics")
         if isinstance(topics, list) and topics:
             store["auto_topics"] = [normalize_kurdish(t) for t in topics if normalize_kurdish(t)]
+        tasks = raw.get("tasks")
+        if isinstance(tasks, list):
+            store["tasks"] = [str(t).strip() for t in tasks if str(t).strip()][:MAX_TASKS]
         store["last_auto_run"] = raw.get("last_auto_run")
         store["rotation_index"] = int(raw.get("rotation_index", 0))
         store["change_log"] = raw.get("change_log", [])[-50:]
@@ -269,7 +274,8 @@ def find_smart_learned_answer(query: str):
             best_ratio = ratio
             best_key = k
 
-    if best_key and best_ratio >= 0.82:
+    min_ratio = 0.90 if len(q_no_mark) < 4 else 0.82
+    if best_key and best_ratio >= min_ratio:
         return qa_map[best_key]["answer"], best_ratio
 
     return None, 0.0
@@ -309,8 +315,9 @@ def ask_gemini(prompt: str, use_search: bool = True, lang: str = "ku"):
 
 def search_wiki_title(topic: str, lang: str = "ckb"):
     api_url = f"https://{lang}.wikipedia.org/w/api.php"
-    headers = {"User-Agent": "KurdishNeuronWebBot/4.1"}
+    headers = {"User-Agent": "KurdishNeuronWebBot/4.2"}
     topic_norm = normalize_kurdish(topic)
+    min_sim = 0.70 if len(topic_norm) < 4 else 0.45
 
     try:
         resp = requests.get(
@@ -323,7 +330,7 @@ def search_wiki_title(topic: str, lang: str = "ckb"):
             data = resp.json()
             if len(data) >= 2 and data[1]:
                 title = data[1][0]
-                if SequenceMatcher(None, topic_norm, normalize_kurdish(title)).ratio() >= 0.45:
+                if SequenceMatcher(None, topic_norm, normalize_kurdish(title)).ratio() >= min_sim:
                     return title
     except requests.RequestException:
         pass
@@ -339,7 +346,7 @@ def search_wiki_title(topic: str, lang: str = "ckb"):
             hits = resp.json().get("query", {}).get("search", [])
             if hits:
                 title = hits[0].get("title", "")
-                if SequenceMatcher(None, topic_norm, normalize_kurdish(title)).ratio() >= 0.45:
+                if SequenceMatcher(None, topic_norm, normalize_kurdish(title)).ratio() >= min_sim:
                     return title
     except requests.RequestException:
         return None
@@ -349,11 +356,9 @@ def search_wiki_title(topic: str, lang: str = "ckb"):
 def fetch_wiki_summary(topic: str, lang: str = "ckb"):
     if not topic or is_pure_chitchat(topic):
         return None
-    headers = {"User-Agent": "KurdishNeuronWebBot/4.1"}
-    candidates = [topic]
+    headers = {"User-Agent": "KurdishNeuronWebBot/4.2"}
     matched_title = search_wiki_title(topic, lang=lang)
-    if matched_title and matched_title not in candidates:
-        candidates.append(matched_title)
+    candidates = [matched_title] if matched_title else ([topic] if len(normalize_kurdish(topic)) >= 4 else [])
 
     for title in candidates:
         url = f"https://{lang}.wikipedia.org/api/rest_v1/page/summary/{requests.utils.quote(title)}"
@@ -392,7 +397,7 @@ def fetch_reliable_knowledge(topic: str, lang: str = "ku"):
     return None, None
 
 
-# ====================== سیستەمی مقارەنە و فێربوونی هەر ٢ کاتژمێر ======================
+# ====================== سیستەمی ئەرکەکان (تا ١٠ ئەرک) و فێربوونی هەر ١٠ دەقیقە ======================
 def parse_learn_command(query: str):
     q = strip_question_marks(normalize_kurdish(query))
     m = re.search(r"(?:ئەمڕۆ\s+)?(?:دەربارەی|باسی)\s+(.+?)\s+(?:فێر\s*ببە|فێرببە|بزانە)$", q)
@@ -487,8 +492,30 @@ def learn_topic_now(topic: str):
     return new_ans, source, f"{status}: {detail}"
 
 
+def run_task_learning_cycle():
+    """یەک ئەرک لە لیستی ئەرکەکان جێبەجێ دەکات و لە یادگە پاشەکەوتی دەکات."""
+    with state_lock:
+        tasks = store.get("tasks") or []
+        if not tasks:
+            return None
+        current_task = tasks.pop(0)
+        store["tasks"] = tasks
+        store["last_auto_run"] = datetime.now().isoformat(timespec="seconds")
+        save_data()
+
+    topic = extract_topic(current_task) or current_task
+    lang = detect_lang(current_task)
+    ans, src = fetch_reliable_knowledge(topic, lang=lang)
+    if ans:
+        with state_lock:
+            compare_and_store_topic(normalize_kurdish(topic), ans, src or "Task Queue")
+            save_data()
+        retrain_neuron()
+    return current_task
+
+
 def run_two_hour_learning_cycle():
-    """هەر ٢ کاتژمێر جارێک یەک بابەت بە نۆرە لە سەرچاوە باوەڕپێکراوەکان دەپشکنێت و مقارەنەی دەکات."""
+    """یەک بابەت بە نۆرە لە سەرچاوە باوەڕپێکراوەکان دەپشکنێت و مقارەنەی دەکات."""
     with state_lock:
         topics = store.get("auto_topics") or []
         if not topics:
@@ -509,6 +536,7 @@ def run_two_hour_learning_cycle():
 def background_scheduler():
     while True:
         time.sleep(AUTO_LEARN_INTERVAL_SECONDS)
+        run_task_learning_cycle()
         run_two_hour_learning_cycle()
 
 
@@ -551,7 +579,7 @@ HTML_PAGE = """
   body { font-family: Tahoma, Arial, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
   .chat-container { width: 100%; max-width: 560px; height: 90vh; background: #1e293b; border-radius: 16px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 12px 32px rgba(0,0,0,0.45); }
   .header { background: #1d4ed8; padding: 14px 16px; font-weight: bold; font-size: 16px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-  .header-btns { display: flex; gap: 6px; }
+  .header-btns { display: flex; gap: 6px; flex-wrap: wrap; }
   .messages { flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
   .msg { max-width: 82%; padding: 10px 14px; border-radius: 12px; line-height: 1.55; font-size: 14px; white-space: pre-wrap; }
   .user { background: #2563eb; align-self: flex-start; border-bottom-right-radius: 2px; }
@@ -561,7 +589,7 @@ HTML_PAGE = """
   .panel input { padding: 8px; border-radius: 8px; border: 1px solid #475569; background: #1e293b; color: white; }
   .input-area { display: flex; padding: 12px; background: #0f172a; gap: 8px; }
   .input-area input { flex: 1; padding: 12px; border-radius: 10px; border: none; background: #1e293b; color: white; outline: none; }
-  button { background: #2563eb; color: white; border: none; padding: 8px 14px; border-radius: 9px; cursor: pointer; font-weight: bold; font-size: 13px; }
+  button { background: #2563eb; color: white; border: none; padding: 8px 12px; border-radius: 9px; cursor: pointer; font-weight: bold; font-size: 12px; }
   button.sec { background: #334155; }
 </style>
 </head>
@@ -570,13 +598,24 @@ HTML_PAGE = """
   <div class="header">
     <span>چاتبۆتی زیرەکی کوردی</span>
     <div class="header-btns">
+      <button class="sec" onclick="togglePanel('tasksPanel', loadTasks)">ئەرکەکان</button>
       <button class="sec" onclick="togglePanel('statsPanel', loadStats)">ئامار</button>
       <button class="sec" onclick="togglePanel('teachPanel')">+ فێرکردن</button>
     </div>
   </div>
 
   <div class="messages" id="messages">
-    <div class="msg bot">سڵاو! بەخێربێیت. پرسیارێکم لێ بکە، یان بنووسە «دەربارەی مێژووی کورد فێرببە».</div>
+    <div class="msg bot">سڵاو! بەخێربێیت. پرسیارێکم لێ بکە، یان لە (ئەرکەکان) تا ١٠ ئەرک بنووسە تا هەر ١٠ دەقیقە جارێک بەدوایاندا بگەڕێم.</div>
+  </div>
+
+  <div class="panel" id="tasksPanel">
+    <div id="tasksList">ئەرکەکان بار دەکرێن...</div>
+    <input type="text" id="taskInput" placeholder="ئەرکەکەت لێرە بنووسە (تا ١٠ ئەرک)...">
+    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+      <button onclick="addTask()">زیادکردنی ئەرک</button>
+      <button class="sec" onclick="runTaskNow()">ئێستا جێبەجێی بکە</button>
+      <button class="sec" onclick="clearTasks()">سڕینەوەی هەموو</button>
+    </div>
   </div>
 
   <div class="panel" id="statsPanel">
@@ -617,6 +656,7 @@ function addMessage(text, sender, meta = "") {
 function togglePanel(id, onOpen) {
   const target = document.getElementById(id);
   const willShow = target.style.display !== "flex";
+  document.getElementById("tasksPanel").style.display = "none";
   document.getElementById("statsPanel").style.display = "none";
   document.getElementById("teachPanel").style.display = "none";
   if (willShow) {
@@ -625,19 +665,57 @@ function togglePanel(id, onOpen) {
   }
 }
 
+async function loadTasks() {
+  const res = await fetch("/api/tasks");
+  const d = await res.json();
+  const list = d.tasks || [];
+  document.getElementById("tasksList").innerText = list.length
+    ? `ئەرکە چاوەڕوانکراوەکان (${list.length}/${d.max_tasks}):\n` + list.map((t, i) => `${i + 1}. ${t}`).join("\n")
+    : `هیچ ئەرکێک نییە (${list.length}/${d.max_tasks}). ئەرکێک بنووسە تا هەر ١٠ دەقیقە جارێک بەدوایدا بگەڕێت.`;
+}
+
+async function addTask() {
+  const inp = document.getElementById("taskInput");
+  const task = inp.value.trim();
+  if (!task) return;
+  const res = await fetch("/api/tasks", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ task })
+  });
+  const d = await res.json();
+  inp.value = "";
+  addMessage(d.message, "bot", "سیستەمی ئەرکەکان");
+  loadTasks();
+}
+
+async function runTaskNow() {
+  const res = await fetch("/api/tasks/run-now", { method: "POST" });
+  const d = await res.json();
+  addMessage(d.message, "bot", "جێبەجێکردنی ئەرک");
+  loadTasks();
+}
+
+async function clearTasks() {
+  const res = await fetch("/api/tasks", { method: "DELETE" });
+  const d = await res.json();
+  addMessage(d.message, "bot", "سیستەمی ئەرکەکان");
+  loadTasks();
+}
+
 async function loadStats() {
   const res = await fetch("/api/stats");
   const s = await res.json();
   document.getElementById("statsContent").innerText =
     `کۆی زانیاری فێربوو: ${s.total_qa} (خۆکار: ${s.auto_count} | دەستی: ${s.manual_count})\n` +
-    `بابەتەکانی فێربوونی خۆکار (هەر ٢ کاتژمێر): ${s.topics_count}\n` +
+    `ئەرکە چاوەڕوانکراوەکان: ${s.pending_tasks} / ${s.max_tasks} (هەر ١٠ دەقیقە)\n` +
     `دوایین فێربوونی خۆکار: ${s.last_auto_run || "هێشتا ئەنجام نەدراوە"}`;
 }
 
 async function runCycleNow() {
   const res = await fetch("/api/auto-learn-now", { method: "POST" });
   const data = await res.json();
-  addMessage(data.message, "bot", "خولی ٢ کاتژمێری");
+  addMessage(data.message, "bot", "خولی ١٠ دەقیقەیی");
   loadStats();
 }
 
@@ -691,6 +769,40 @@ def home():
     return render_template_string(HTML_PAGE)
 
 
+@app.route("/api/tasks", methods=["GET", "POST", "DELETE"])
+def tasks_api():
+    with state_lock:
+        if request.method == "GET":
+            return jsonify({"tasks": store.get("tasks", []), "max_tasks": MAX_TASKS})
+
+        if request.method == "DELETE":
+            store["tasks"] = []
+            save_data()
+            return jsonify({"tasks": [], "message": "هەموو ئەرکەکان سڕانەوە."})
+
+        data = request.get_json(silent=True) or {}
+        new_task = (data.get("task") or "").strip()
+        if not new_task:
+            return jsonify({"message": "تکایە ئەرکێک بنووسە."}), 400
+
+        tasks = store.get("tasks", [])
+        if len(tasks) >= MAX_TASKS:
+            return jsonify({"message": f"تەنها دەتوانیت تا {MAX_TASKS} ئەرک دابنێیت."}), 400
+
+        tasks.append(new_task)
+        store["tasks"] = tasks
+        save_data()
+        return jsonify({"tasks": tasks, "message": f"ئەرک زیاد کرا ({len(tasks)}/{MAX_TASKS})."})
+
+
+@app.route("/api/tasks/run-now", methods=["POST"])
+def run_task_now_api():
+    executed = run_task_learning_cycle()
+    if executed:
+        return jsonify({"message": f"ئەرکی «{executed}» جێبەجێ کرا و لە یادگە پاشەکەوت کرا."})
+    return jsonify({"message": "هیچ ئەرکێک لە لیستەکەدا نەبوو."})
+
+
 @app.route("/api/stats", methods=["GET"])
 def stats_api():
     with state_lock:
@@ -701,6 +813,8 @@ def stats_api():
             "total_qa": len(qa_list),
             "auto_count": auto_cnt,
             "manual_count": manual_cnt,
+            "pending_tasks": len(store.get("tasks", [])),
+            "max_tasks": MAX_TASKS,
             "topics_count": len(store["auto_topics"]),
             "last_auto_run": store["last_auto_run"],
             "recent_changes": store["change_log"][-5:],
@@ -709,6 +823,7 @@ def stats_api():
 
 @app.route("/api/auto-learn-now", methods=["POST"])
 def auto_learn_now_api():
+    run_task_learning_cycle()
     run_two_hour_learning_cycle()
     return jsonify({"message": "خولی پشکنین و مقارەنەی زانیارییەکان ئەنجام درا."})
 
