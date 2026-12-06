@@ -33,8 +33,16 @@ if genai and GEMINI_API_KEY:
     gemini_client = genai.Client(api_key=GEMINI_API_KEY)
 
 
-# ====================== یەکخستنی ڕێنووسی کوردی ======================
+# ====================== ناسینەوەی زمان و یەکخستنی ڕێنووسی کوردی ======================
 DIACRITICS_RE = re.compile(r"[\u064B-\u065F\u0670\u0640]")
+
+
+def detect_lang(text: str) -> str:
+    latin_count = len(re.findall(r"[A-Za-z]", text or ""))
+    arabic_kurdish_count = len(re.findall(r"[\u0600-\u06FF]", text or ""))
+    if latin_count > arabic_kurdish_count:
+        return "en"
+    return "ku"
 
 
 def normalize_kurdish(text: str) -> str:
@@ -43,9 +51,15 @@ def normalize_kurdish(text: str) -> str:
     text = text.strip().lower()
     text = DIACRITICS_RE.sub("", text)
     replacements = {
-        "ي": "ی", "ى": "ی", "ك": "ک",
-        "ة": "ە", "ۀ": "ە", "ؤ": "ۆ",
-        "أ": "ا", "إ": "ا", "آ": "ا",
+        "ي": "ی",
+        "ى": "ی",
+        "ك": "ک",
+        "ة": "ە",
+        "ۀ": "ە",
+        "ؤ": "ۆ",
+        "أ": "ا",
+        "إ": "ا",
+        "آ": "ا",
     }
     for src, dst in replacements.items():
         text = text.replace(src, dst)
@@ -73,7 +87,7 @@ raw_training_sentences = [
     "یارمەتی", "help", "چۆن کار دەکەیت",
     "کۆمپوتەر چیە", "کۆمپیوتەر چیە", "کۆمپوتەر چییە",
     "پایثۆن چیە", "python چیە",
-    "بەخێر", "خواحافیز", "exit", "بای"
+    "بەخێر", "خواحافیز", "exit", "بای",
 ]
 
 training_labels = [
@@ -88,7 +102,7 @@ training_labels = [
     "help", "help", "help",
     "computer", "computer", "computer",
     "python", "python",
-    "goodbye", "goodbye", "goodbye", "goodbye"
+    "goodbye", "goodbye", "goodbye", "goodbye",
 ]
 
 responses = {
@@ -108,7 +122,7 @@ responses = {
 CHITCHAT_WORDS = {
     "سڵاو", "سلاو", "بەیانی", "بەیانیت", "ئێوارە", "ئێوارەت", "شەو", "شەوت",
     "باش", "باشی", "باشیت", "چۆنی", "چۆنیت", "خۆشیت", "حاڵت", "تۆ", "تۆش",
-    "سوپاس", "دەستخۆش", "بای", "خواحافیز", "ئەرێ", "بەڵێ", "نەخێر", "چاک"
+    "سوپاس", "دەستخۆش", "بای", "خواحافیز", "ئەرێ", "بەڵێ", "نەخێر", "چاک",
 }
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -198,7 +212,7 @@ def build_neuron_model():
 
 
 load_data()
-save_data()  # پاککردنەوەی هەر داتایەکی هەڵەی سڵاو کە پێشتر لە فایلەکەدا پاشەکەوت بووبێت
+save_data()
 neuron_model = build_neuron_model()
 
 
@@ -213,55 +227,75 @@ def find_smart_learned_answer(query: str):
     if not qa_map:
         return None, 0.0
 
+    query_lang = detect_lang(query)
     q_clean = normalize_kurdish(query)
     q_no_mark = strip_question_marks(q_clean)
+    if not q_no_mark:
+        return None, 0.0
 
-    for candidate in [q_clean, q_no_mark, q_no_mark + "؟"]:
-        if candidate in qa_map:
+    matched_keys = []
+    for k, entry in qa_map.items():
+        ans_text = entry.get("answer", "") if isinstance(entry, dict) else str(entry)
+        item_lang = detect_lang(f"{k} {ans_text}")
+        if item_lang == query_lang:
+            matched_keys.append(k)
+
+    if not matched_keys:
+        return None, 0.0
+
+    for candidate in [q_clean, q_no_mark, q_no_mark + "؟", q_no_mark + "?"]:
+        if candidate in matched_keys:
             return qa_map[candidate]["answer"], 1.0
 
-    keys = list(qa_map.keys())
-    clean_keys = [strip_question_marks(k) for k in keys]
+    clean_keys = [strip_question_marks(k) for k in matched_keys]
 
-    try:
-        vec = TfidfVectorizer(ngram_range=(1, 2))
-        tfidf_matrix = vec.fit_transform(clean_keys + [q_no_mark])
-        sims = cosine_similarity(tfidf_matrix[-1], tfidf_matrix[:-1])[0]
-        best_idx = int(sims.argmax())
-        best_tfidf = float(sims[best_idx])
-        if best_tfidf >= 0.65:
-            return qa_map[keys[best_idx]]["answer"], best_tfidf
-    except ValueError:
-        pass
+    if len(q_no_mark.split()) >= 2:
+        try:
+            vec = TfidfVectorizer(ngram_range=(1, 2))
+            tfidf_matrix = vec.fit_transform(clean_keys + [q_no_mark])
+            sims = cosine_similarity(tfidf_matrix[-1], tfidf_matrix[:-1])[0]
+            best_idx = int(sims.argmax())
+            best_tfidf = float(sims[best_idx])
+            if best_tfidf >= 0.76:
+                return qa_map[matched_keys[best_idx]]["answer"], best_tfidf
+        except ValueError:
+            pass
 
     best_key = None
     best_ratio = 0.0
-    for k in keys:
+    for k in matched_keys:
         ratio = SequenceMatcher(None, q_no_mark, strip_question_marks(k)).ratio()
         if ratio > best_ratio:
             best_ratio = ratio
             best_key = k
 
-    if best_key and best_ratio >= 0.78:
+    if best_key and best_ratio >= 0.82:
         return qa_map[best_key]["answer"], best_ratio
 
     return None, 0.0
 
 
 # ====================== سەرچاوە باوەڕپێکراوەکان (Gemini + Wikipedia) ======================
-def ask_gemini(prompt: str, use_search: bool = True):
+def ask_gemini(prompt: str, use_search: bool = True, lang: str = "ku"):
     if not gemini_client:
         return None
-    try:
-        config = types.GenerateContentConfig(
-            system_instruction=(
-                "تۆ یاریدەدەرێکی کوردی ڕاستگۆ، ورد و باوەڕپێکراویت. "
-                "وەڵامەکانت بە کوردییەکی سۆرانیی پاراو، ڕوون و پوخت بنووسە (٢ تا ٤ ڕستە). "
-                "زانیاری هەڵبەستراو مەنووسە؛ ئەگەر دڵنیا نەبوویت بە ڕاشکاوی بڵێ دڵنیا نیم."
-            ),
-            tools=[{"google_search": {}}] if use_search else None,
-            temperature=0.2,
+    if lang == "en":
+        sys_inst = (
+            "You are a helpful, accurate, and concise assistant. "
+            "Respond strictly in clear English (2 to 4 sentences). "
+            "Do not fabricate facts; if unsure, say so plainly."
         )
+    else:
+        sys_inst = (
+            "تۆ یاریدەدەرێکی کوردی ڕاستگۆ، ورد و باوەڕپێکراویت. "
+            "وەڵامەکانت بە کوردییەکی سۆرانیی پاراو، ڕوون و پوخت بنووسە (٢ تا ٤ ڕستە). "
+            "زانیاری هەڵبەستراو مەنووسە؛ ئەگەر دڵنیا نەبوویت بە ڕاشکاوی بڵێ دڵنیا نیم."
+        )
+    try:
+        config_kwargs = {"system_instruction": sys_inst}
+        if use_search and types:
+            config_kwargs["tools"] = [types.Tool(google_search=types.GoogleSearch())]
+        config = types.GenerateContentConfig(**config_kwargs) if types else None
         res = gemini_client.models.generate_content(
             model=GEMINI_MODEL,
             contents=prompt,
@@ -340,21 +374,20 @@ def fetch_wiki_summary(topic: str, lang: str = "ckb"):
     return None
 
 
-def fetch_reliable_knowledge(topic: str):
-    gem_ans = ask_gemini(
-        f"پوختەیەکی باوەڕپێکراو و ورد بە کوردی دەربارەی «{topic}» بنووسە.",
-        use_search=True,
-    )
+def fetch_reliable_knowledge(topic: str, lang: str = "ku"):
+    if lang == "en":
+        gem_prompt = f"Write a concise, accurate summary in English about: {topic}"
+    else:
+        gem_prompt = f"پوختەیەکی باوەڕپێکراو و ورد بە کوردی دەربارەی «{topic}» بنووسە."
+
+    gem_ans = ask_gemini(gem_prompt, use_search=True, lang=lang)
     if gem_ans:
         return gem_ans, "Gemini + Google Search"
 
-    wiki_ckb = fetch_wiki_summary(topic, lang="ckb")
-    if wiki_ckb:
-        return wiki_ckb, "ویکیپیدیای کوردی"
-
-    wiki_en = fetch_wiki_summary(topic, lang="en")
-    if wiki_en:
-        return wiki_en, "ویکیپیدیای ئینگلیزی"
+    if lang == "ku":
+        wiki_ckb = fetch_wiki_summary(topic, lang="ckb")
+        if wiki_ckb:
+            return wiki_ckb, "ویکیپیدیای کوردی"
 
     return None, None
 
@@ -441,7 +474,7 @@ def learn_topic_now(topic: str):
     if not topic_norm or is_pure_chitchat(topic_norm):
         return None, None, "بابەت گونجاو نییە"
 
-    new_ans, source = fetch_reliable_knowledge(topic_norm)
+    new_ans, source = fetch_reliable_knowledge(topic_norm, lang=detect_lang(topic_norm))
     if not new_ans:
         return None, None, "لە سەرچاوە باوەڕپێکراوەکان زانیاری نەدۆزرایەوە"
 
@@ -465,7 +498,7 @@ def run_two_hour_learning_cycle():
         store["rotation_index"] = (idx + 1) % len(topics)
         store["last_auto_run"] = datetime.now().isoformat(timespec="seconds")
 
-    new_ans, source = fetch_reliable_knowledge(target_topic)
+    new_ans, source = fetch_reliable_knowledge(target_topic, lang=detect_lang(target_topic))
     if new_ans:
         with state_lock:
             compare_and_store_topic(target_topic, new_ans, source)
@@ -487,7 +520,9 @@ def save_new_qa(question: str, answer: str):
     base_q = strip_question_marks(q_clean)
     now_str = datetime.now().isoformat(timespec="seconds")
     variants = {
-        q_clean, base_q, base_q + "؟",
+        q_clean,
+        base_q,
+        base_q + "؟",
         base_q.replace("چیە", "چییە"),
         base_q.replace("چییە", "چیە"),
     }
@@ -687,9 +722,9 @@ def chat_api():
     if not raw_msg:
         return jsonify({"reply": "تکایە پەیامێک بنووسە.", "unknown": False})
 
+    query_lang = detect_lang(raw_msg)
     user_norm = normalize_kurdish(raw_msg)
 
-    # فەرمانی فێربوونی ڕاستەوخۆ وەک «دەربارەی مێژووی کورد فێرببە»
     learn_topic = parse_learn_command(user_norm)
     if learn_topic:
         ans, src, status_msg = learn_topic_now(learn_topic)
@@ -704,11 +739,10 @@ def chat_api():
             "unknown": True,
         })
 
-    # ١. سیستەمی نیۆرۆن بۆ سڵاو، کات، بەروار، و گفتوگۆی ڕۆژانە (پێش گەڕانی وێب)
     predicted = neuron_model.predict([user_norm])[0]
     confidence = float(max(neuron_model.predict_proba([user_norm])[0]))
 
-    if predicted != "learned_topic" and confidence >= 0.40:
+    if predicted != "learned_topic" and confidence >= 0.45:
         if predicted == "time":
             return jsonify({"reply": f"کاتژمێر {datetime.now().strftime('%H:%M')}", "source": f"Neuron ({confidence:.0%})", "unknown": False})
         if predicted == "date":
@@ -718,32 +752,34 @@ def chat_api():
     if is_pure_chitchat(user_norm):
         return jsonify({"reply": "سڵاو! چۆن دەتوانم یارمەتیت بدەم؟", "source": "گفتوگۆی ڕۆژانە", "unknown": False})
 
-    # ٢. پرسیاری بەردەوامی پەیوەست بە بابەتی پێشوو
     if user_norm in ["زیاتر", "زیاتر بڵێ", "ڕوونی بکەرەوە", "بۆچی"] and last_topic:
-        gem_more = ask_gemini(f"زیاتر و ڕوونتر بە کوردی دەربارەی «{last_topic}» بنووسە.", use_search=True)
+        gem_more = ask_gemini(f"زیاتر و ڕوونتر بە کوردی دەربارەی «{last_topic}» بنووسە.", use_search=True, lang="ku")
         if gem_more:
             return jsonify({"reply": gem_more, "source": f"پەیوەست بە: {last_topic} (Gemini)", "unknown": False})
 
-    # ٣. گەڕانی زیرەک لە یادگە
-    ans, score = find_smart_learned_answer(user_norm)
+    ans, score = find_smart_learned_answer(raw_msg)
     if ans:
         note = "یادگەی ناوخۆیی" if score == 1.0 else f"هاوشێوەیی یادگە: {int(score * 100)}%"
         return jsonify({"reply": ans, "source": note, "unknown": False})
 
-    # ٤. فێربوون لە سەرچاوە باوەڕپێکراوەکان (Gemini / ویکیپیدیا)
-    if has_search_intent(user_norm):
-        topic = extract_topic(user_norm)
-        ans, src, _ = learn_topic_now(topic or user_norm)
-        if ans:
-            return jsonify({"reply": ans, "source": f"سەرچاوە: {src}", "unknown": False})
+    direct_gem = ask_gemini(raw_msg, use_search=True, lang=query_lang)
+    if direct_gem:
+        if query_lang == "ku":
+            topic = extract_topic(user_norm) or user_norm
+            if topic and not is_pure_chitchat(topic):
+                with state_lock:
+                    compare_and_store_topic(topic, direct_gem, "Gemini")
+                    save_data()
+        return jsonify({"reply": direct_gem, "source": "Gemini", "unknown": False})
 
-    topic = extract_topic(user_norm) or user_norm
-    new_ans, src, _ = learn_topic_now(topic)
-    if new_ans:
-        return jsonify({"reply": new_ans, "source": f"سەرچاوە: {src}", "unknown": False})
+    if query_lang == "ku":
+        topic = extract_topic(user_norm) or user_norm
+        new_ans, src, _ = learn_topic_now(topic)
+        if new_ans:
+            return jsonify({"reply": new_ans, "source": f"سەرچاوە: {src}", "unknown": False})
 
     return jsonify({
-        "reply": "تێنەگەیشتم و زانیاری باوەڕپێکراوم نەدۆزییەوە. دەتوانیت لە (فێرکردن) وەڵامەکەم فێر بکەیت:",
+        "reply": "Could not find a reliable answer right now." if query_lang == "en" else "تێنەگەیشتم و زانیاری باوەڕپێکراوم نەدۆزییەوە. دەتوانیت لە (فێرکردن) وەڵامەکەم فێر بکەیت:",
         "unknown": True,
     })
 
