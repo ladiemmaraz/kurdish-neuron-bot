@@ -1,0 +1,17 @@
+# ژینگەی خۆجێیی Python
+.venv/
+venv/
+env/
+
+# فایلە کاتییەکانی Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# کلیل و گۆڕاوە نهێنییەکان (ئەگەر فایلی .env بەکار بهێنیت)
+.env
+.env.*
+
+# فایلەکانی سیستەمی macOS
+.DS_Store.idea/
