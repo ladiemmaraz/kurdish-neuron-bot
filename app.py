@@ -203,7 +203,7 @@ def answer_query(message: str, learn_if_new: bool = True):
         if learn_if_new and len(_normalize_text(message)) >= 3:
             store["learned_qa"][_normalize_text(message)] = gemini_ans
         save_store(store)
-        return gemini_ans, f"Gemini ({GEMINI_MODEL})"
+        return gemini_ans, ""
 
     wiki_ans = search_wikipedia(message, lang=lang)
     if wiki_ans:
