@@ -670,8 +670,10 @@ async function loadTasks() {
   const d = await res.json();
   const list = d.tasks || [];
   document.getElementById("tasksList").innerText = list.length
-    ? `ئەرکە چاوەڕوانکراوەکان (${list.length}/${d.max_tasks}):\n` + list.map((t, i) => `${i + 1}. ${t}`).join("\n")
-    : `هیچ ئەرکێک نییە (${list.length}/${d.max_tasks}). ئەرکێک بنووسە تا هەر ١٠ دەقیقە جارێک بەدوایدا بگەڕێت.`;
+? "ئەرکە چاوەڕوانکراوەکان (" + list.length + "/" + d.max_tasks + "):
+" + list.map((t, i) => (i + 1) + ". " + t).join("
+")
+: "هیچ ئەرکێک نییە (" + list.length + "/" + d.max_tasks + "). ئەرکێک بنووسە تا هەر ١٠ دەقیقە جارێک بەدوایدا بگەڕێت.";
 }
 
 async function addTask() {
