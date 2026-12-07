@@ -15,3 +15,7 @@ __pycache__/
 
 # فایلەکانی سیستەمی macOS
 .DS_Store.idea/
+
+.idea/
+*.bak
+*.backup.json
