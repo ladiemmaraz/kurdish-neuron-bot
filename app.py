@@ -76,9 +76,9 @@ def load_store() -> dict:
         if isinstance(raw, dict):
             if isinstance(raw.get("learned_qa"), dict):
                 store["learned_qa"] = {
-                    str(k).strip(): str(v).strip()
+                    str(k).strip(): (str(v.get("answer","")).strip() if isinstance(v, dict) else str(v).strip())
                     for k, v in raw["learned_qa"].items()
-                    if str(k).strip() and str(v).strip()
+                    if str(k).strip() and (str(v.get("answer","")).strip() if isinstance(v, dict) else str(v).strip())
                 }
             if isinstance(raw.get("tasks"), list):
                 store["tasks"] = [
