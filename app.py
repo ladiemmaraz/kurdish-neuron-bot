@@ -335,7 +335,7 @@ def api_chat():
     store["stats"]["total_messages"] += 1
     save_store(store)
     reply, source = answer_query(msg)
-    return jsonify({"reply": reply, "source": source})
+    return jsonify({"reply": clean_bot_symbols(reply), "source": source})
 
 
 @app.route("/api/tasks", methods=["GET", "POST", "DELETE"])
