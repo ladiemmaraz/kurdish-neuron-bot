@@ -266,6 +266,29 @@ _scheduler_thread = threading.Thread(target=_scheduler_loop, daemon=True)
 _scheduler_thread.start()
 
 
+
+import os, json, hmac, hashlib, secrets, time
+AUTH_SECRET=os.environ.get("AUTH_SECRET","change-this-secret-key-in-render")
+AUTH_USERS=json.loads(os.environ.get("AUTH_USERS_JSON","{\"admin\": \"neuron123\"}"))
+def make_token(u):
+    pl=f"{u}:{int(time.time())}:{secrets.token_hex(6)}"
+    return pl+"."+hmac.new(AUTH_SECRET.encode(),pl.encode(),hashlib.sha256).hexdigest()
+def verify_token(t):
+    if not t or "." not in t: return None
+    pl,sig=t.rsplit(".",1)
+    if not hmac.compare_digest(sig,hmac.new(AUTH_SECRET.encode(),pl.encode(),hashlib.sha256).hexdigest()): return None
+    u=pl.split(":",1)[0]
+    return u if u in AUTH_USERS else None
+def current_user():
+    from flask import request
+    a=request.headers.get("Authorization","")
+    tok=a[7:].strip() if a.startswith("Bearer ") else request.cookies.get("neuron_auth","")
+    return verify_token(tok)
+def clean_reader_text(txt):
+    if not txt: return ""
+    t=re.sub(r"```[\w-]*\n?|```|#{1,6}\s*|\*\*|__|`|[-*_]{3,}","",str(txt))
+    return re.sub(r"\n{3,}","\n\n",t).strip()
+
 HTML_PAGE = "<!DOCTYPE html>\n<html lang=\"ckb\" dir=\"rtl\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<title>چاتبۆتی زیرەکی کوردی (Neuron)</title>\n<style>\n  body { font-family: Tahoma, Arial, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; display: flex; justify-content: center; align-items: center; min-height: 100vh; padding: 12px; box-sizing: border-box; }\n  .chat-container { width: 100%; max-width: 640px; height: 90vh; background: #1e293b; border-radius: 16px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 12px 32px rgba(0,0,0,0.45); border: 1px solid #334155; }\n  .header { background: #1d4ed8; padding: 14px 16px; font-weight: bold; font-size: 15px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }\n  .header-btns { display: flex; gap: 6px; flex-wrap: wrap; }\n  .messages { flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }\n  .msg { max-width: 84%; padding: 10px 14px; border-radius: 12px; line-height: 1.6; font-size: 14px; white-space: pre-wrap; }\n  .user { background: #2563eb; align-self: flex-start; border-bottom-right-radius: 2px; }\n  .bot { background: #334155; align-self: flex-end; border-bottom-left-radius: 2px; }\n  .meta { font-size: 11px; color: #cbd5e1; margin-top: 5px; opacity: 0.85; }\n  .panel { background: #0f172a; padding: 12px 14px; border-top: 1px solid #334155; display: none; flex-direction: column; gap: 8px; font-size: 13px; }\n  .panel input { padding: 8px 10px; border-radius: 8px; border: 1px solid #475569; background: #1e293b; color: white; font-family: inherit; }\n  .tasks-box { background: #1e293b; padding: 10px; border-radius: 8px; white-space: pre-wrap; line-height: 1.6; }\n  .input-area { display: flex; padding: 12px; background: #0f172a; gap: 8px; border-top: 1px solid #334155; }\n  .input-area input { flex: 1; padding: 11px 12px; border-radius: 10px; border: 1px solid #475569; background: #1e293b; color: white; outline: none; font-family: inherit; }\n  button { background: #2563eb; color: white; border: none; padding: 8px 12px; border-radius: 9px; cursor: pointer; font-weight: bold; font-size: 12px; font-family: inherit; }\n  button:hover { background: #1d4ed8; }\n  button.sec { background: #334155; }\n  button.sec:hover { background: #475569; }\n  button.danger { background: #b91c1c; }\n  button.danger:hover { background: #991b1b; }\n</style>\n</head>\n<body>\n<div class=\"chat-container\">\n  <div class=\"header\">\n    <span>چاتبۆتی زیرەکی کوردی (Neuron)</span>\n    <div class=\"header-btns\">\n      <button type=\"button\" class=\"sec\" onclick=\"togglePanel('tasksPanel', loadTasks)\">ئەرکەکان</button>\n      <button type=\"button\" class=\"sec\" onclick=\"togglePanel('statsPanel', loadStats)\">ئامار</button>\n      <button type=\"button\" class=\"sec\" onclick=\"togglePanel('teachPanel')\">+ فێرکردن</button>\n    </div>\n  </div>\n\n  <div class=\"messages\" id=\"messages\">\n    <div class=\"msg bot\">سڵاو! بەخێربێیت. پرسیارێکم لێ بکە، یان لە (ئەرکەکان) تا ١٠ ئەرک بنووسە تا هەر ١٠ دەقیقە جارێک بەدوایاندا بگەڕێم.</div>\n  </div>\n\n  <div class=\"panel\" id=\"tasksPanel\">\n    <div id=\"tasksList\" class=\"tasks-box\">ئەرکەکان بار دەکرێن...</div>\n    <input type=\"text\" id=\"taskInput\" placeholder=\"ئەرکەکەت لێرە بنووسە (تا ١٠ ئەرک)...\">\n    <div style=\"display:flex; gap:6px; flex-wrap:wrap;\">\n      <button type=\"button\" onclick=\"addTask()\">زیادکردنی ئەرک</button>\n      <button type=\"button\" class=\"sec\" onclick=\"runTaskNow()\">ئێستا جێبەجێی بکە</button>\n      <button type=\"button\" class=\"danger\" onclick=\"clearTasks()\">سڕینەوەی هەموو</button>\n    </div>\n  </div>\n\n  <div class=\"panel\" id=\"statsPanel\">\n    <div id=\"statsContent\" class=\"tasks-box\">لە بارکردندایە...</div>\n  </div>\n\n  <div class=\"panel\" id=\"teachPanel\">\n    <input type=\"text\" id=\"teachQ\" placeholder=\"پرسیار بنووسە...\">\n    <input type=\"text\" id=\"teachA\" placeholder=\"وەڵامی ڕاست بنووسە...\">\n    <button type=\"button\" onclick=\"sendTeach()\">پاشەکەوتکردن</button>\n  </div>\n\n  <div class=\"input-area\">\n    <input type=\"text\" id=\"userInput\" placeholder=\"پەیامەکەت لێرە بنووسە...\" onkeydown=\"if(event.key==='Enter') sendMessage()\">\n    <button type=\"button\" onclick=\"sendMessage()\">ناردن</button>\n  </div>\n</div>\n\n<script>\nlet lastTopic = \"\";\n\nfunction addMessage(text, sender, meta = \"\") {\n  const box = document.getElementById(\"messages\");\n  const div = document.createElement(\"div\");\n  div.className = \"msg \" + sender;\n  div.innerText = text;\n  if (meta) {\n    const m = document.createElement(\"div\");\n    m.className = \"meta\";\n    m.innerText = meta;\n    div.appendChild(m);\n  }\n  box.appendChild(div);\n  box.scrollTop = box.scrollHeight;\n}\n\nfunction togglePanel(id, onOpen) {\n  const target = document.getElementById(id);\n  const willShow = target.style.display !== \"flex\";\n  document.getElementById(\"tasksPanel\").style.display = \"none\";\n  document.getElementById(\"statsPanel\").style.display = \"none\";\n  document.getElementById(\"teachPanel\").style.display = \"none\";\n  if (willShow) {\n    target.style.display = \"flex\";\n    if (onOpen) onOpen();\n  }\n}\n\nasync function loadTasks() {\n  const res = await fetch(\"/api/tasks\");\n  const d = await res.json();\n  const list = d.tasks || [];\n  const maxT = d.max_tasks || 10;\n  document.getElementById(\"tasksList\").innerText = list.length\n    ? \"ئەرکە چاوەڕوانکراوەکان (\" + list.length + \"/\" + maxT + \"):\\n\" + list.map((t, i) => (i + 1) + \". \" + t).join(\"\\n\")\n    : \"هیچ ئەرکێک نییە (\" + list.length + \"/\" + maxT + \"). ئەرکێک بنووسە تا هەر ١٠ دەقیقە جارێک بەدوایدا بگەڕێت.\";\n}\n\nasync function addTask() {\n  const inp = document.getElementById(\"taskInput\");\n  const task = inp.value.trim();\n  if (!task) return;\n  const res = await fetch(\"/api/tasks\", {\n    method: \"POST\",\n    headers: { \"Content-Type\": \"application/json\" },\n    body: JSON.stringify({ task })\n  });\n  const d = await res.json();\n  inp.value = \"\";\n  if (d.message) addMessage(d.message, \"bot\", \"سیستەمی ئەرکەکان\");\n  loadTasks();\n}\n\nasync function runTaskNow() {\n  const res = await fetch(\"/api/tasks/run-now\", { method: \"POST\" });\n  const d = await res.json();\n  if (d.message) addMessage(d.message, \"bot\", \"جێبەجێکردنی ئەرک\");\n  loadTasks();\n}\n\nasync function clearTasks() {\n  const res = await fetch(\"/api/tasks\", { method: \"DELETE\" });\n  const d = await res.json();\n  if (d.message) addMessage(d.message, \"bot\", \"سیستەمی ئەرکەکان\");\n  loadTasks();\n}\n\nasync function loadStats() {\n  const res = await fetch(\"/api/stats\");\n  const d = await res.json();\n  const s = d.stats || {};\n  document.getElementById(\"statsContent\").innerText =\n    \"کۆی نامەکان: \" + (s.total_messages || 0) + \"\\n\" +\n    \"وەڵامی یادگە: \" + (s.local_hits || 0) + \"\\n\" +\n    \"وەڵامی Gemini: \" + (s.gemini_hits || 0) + \"\\n\" +\n    \"وەڵامی ویکیپیدیا: \" + (s.wiki_hits || 0) + \"\\n\" +\n    \"ئەرکە جێبەجێکراوەکان: \" + (s.tasks_completed || 0);\n}\n\nasync function sendMessage() {\n  const input = document.getElementById(\"userInput\");\n  const text = input.value.trim();\n  if (!text) return;\n  addMessage(text, \"user\");\n  input.value = \"\";\n\n  try {\n    const res = await fetch(\"/api/chat\", {\n      method: \"POST\",\n      headers: { \"Content-Type\": \"application/json\" },\n      body: JSON.stringify({ message: text, last_topic: lastTopic })\n    });\n    const data = await res.json();\n    addMessage(data.reply || \"وەڵام نەدرایەوە.\", \"bot\", data.source || \"\");\n    lastTopic = text;\n  } catch (err) {\n    addMessage(\"هەڵەیەک لە پەیوەندی بە سێرڤەرەوە ڕوویدا.\", \"bot\", \"هەڵە\");\n  }\n}\n\nasync function sendTeach() {\n  const q = document.getElementById(\"teachQ\").value.trim();\n  const a = document.getElementById(\"teachA\").value.trim();\n  if (!q || !a) return;\n\n  const res = await fetch(\"/api/teach\", {\n    method: \"POST\",\n    headers: { \"Content-Type\": \"application/json\" },\n    body: JSON.stringify({ question: q, answer: a })\n  });\n  const data = await res.json();\n  addMessage(data.message || \"پاشەکەوت کرا.\", \"bot\", \"فێرکردن\");\n  document.getElementById(\"teachQ\").value = \"\";\n  document.getElementById(\"teachA\").value = \"\";\n  document.getElementById(\"teachPanel\").style.display = \"none\";\n}\n</script>\n</body>\n</html>\n"
 
 
@@ -273,6 +296,24 @@ HTML_PAGE = "<!DOCTYPE html>\n<html lang=\"ckb\" dir=\"rtl\">\n<head>\n<meta cha
 def index():
     return render_template_string(HTML_PAGE)
 
+
+
+@app.route("/api/auth/login",methods=["POST"])
+def api_auth_login():
+    from flask import request,jsonify,make_response
+    d=request.get_json(silent=True) or {}
+    u,pw=str(d.get("username","")).strip(),str(d.get("password",""))
+    if u in AUTH_USERS and hmac.compare_digest(str(AUTH_USERS[u]),pw):
+        tok=make_token(u); resp=make_response(jsonify({"ok":True,"user":u,"token":tok}))
+        resp.set_cookie("neuron_auth",tok,httponly=True,samesite="Lax",path="/"); return resp
+    return jsonify({"ok":False,"message":"یوزەرنێم یان پاسوۆرد هەڵەیە."}),401
+@app.route("/api/auth/logout",methods=["POST"])
+def api_auth_logout():
+    from flask import jsonify,make_response
+    resp=make_response(jsonify({"ok":True})); resp.delete_cookie("neuron_auth",path="/"); return resp
+@app.route("/api/auth/me",methods=["GET"])
+def api_auth_me():
+    from flask import jsonify; u=current_user(); return jsonify({"authenticated":bool(u),"user":u or ""})
 
 @app.route("/api/chat", methods=["POST"])
 def api_chat():
@@ -289,6 +330,9 @@ def api_chat():
 
 @app.route("/api/tasks", methods=["GET", "POST", "DELETE"])
 def api_tasks():
+    if not current_user():
+        from flask import jsonify
+        return jsonify({"message":"تەنها بەکارهێنەرانی چوونەژوورەوە دەتوانن ئەم کردارە بکەن."}),401
     store = load_store()
     tasks = store.get("tasks", [])
     if request.method == "GET":
@@ -319,12 +363,18 @@ def api_run_task_now():
 
 @app.route("/api/stats", methods=["GET"])
 def api_stats():
+    if not current_user():
+        from flask import jsonify
+        return jsonify({"message":"تەنها بەکارهێنەرانی چوونەژوورەوە دەتوانن ئەم کردارە بکەن."}),401
     store = load_store()
     return jsonify({"stats": store.get("stats", {}), "tasks_count": len(store.get("tasks", [])), "max_tasks": MAX_TASKS})
 
 
 @app.route("/api/teach", methods=["POST"])
 def api_teach():
+    if not current_user():
+        from flask import jsonify
+        return jsonify({"message":"تەنها بەکارهێنەرانی چوونەژوورەوە دەتوانن ئەم کردارە بکەن."}),401
     payload = request.get_json(silent=True) or {}
     q = str(payload.get("question") or "").strip()
     a = str(payload.get("answer") or "").strip()
