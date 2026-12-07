@@ -11,6 +11,16 @@ from pathlib import Path
 from flask import Flask, jsonify, render_template_string, request
 
 app = Flask(__name__)
+def clean_bot_symbols(text: str) -> str:
+    if not text:
+        return ""
+    text = text.replace("**", "").replace("__", "").replace("`", "")
+    text = re.sub(r"^#{1,6}\s*", "", text, flags=re.MULTILINE)
+    text = re.sub(r"^\s*[*•▪▸]+\s+", "- ", text, flags=re.MULTILINE)
+    text = re.sub(r"[*~^|]{2,}", "", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
 
 DATA_FILE = Path(os.environ.get("DATA_FILE", "learned_data.json"))
 MAX_TASKS = 10
