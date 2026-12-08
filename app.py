@@ -101,8 +101,13 @@ def save_store_unlocked(store: dict) -> None:
 
 
 def save_store(store: dict) -> None:
+    global DATA_FILE
     with _lock:
-        save_store_unlocked(store)
+        try:
+            save_store_unlocked(store)
+        except Exception:
+            DATA_FILE = pathlib.Path("/tmp/learned_data.json")
+            save_store_unlocked(store)
 
 
 def find_local_answer(query: str, learned_qa: dict, threshold: float = 0.78):
