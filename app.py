@@ -471,24 +471,22 @@ def api_stats():
 @app.route("/api/teach", methods=["POST"])
 def api_teach():
     try:
-        if not current_user():
-            from flask import jsonify
-            return jsonify({"message":"تەنها بەکارهێنەرانی چوونەژوورەوە دەتوانن ئەم کردارە بکەن."}),401
-        payload = request.get_json(silent=True) or {}
-        q = str(payload.get("question") or "").strip()
-        a = str(payload.get("answer") or "").strip()
+        from flask import request, jsonify
+        d = request.get_json(silent=True) or {}
+        q = str(d.get("question") or d.get("q") or "").strip()
+        a = str(d.get("answer") or d.get("a") or "").strip()
         if not q or not a:
-            return jsonify({"message": "پرسیار و وەڵام هەردووکیان پێویستن."}), 400
-        key = _normalize_text(q)
-        if not key:
-            return jsonify({"message": "دەقی پرسیارەکە گونجاو نییە."}), 400
+            return jsonify({"ok": False, "message": "پرسیار و وەڵام پێویستن."}), 400
         store = load_store()
-        store["learned_qa"][key] = a
+        if not isinstance(store, dict):
+            store = {}
+        qa = store.setdefault("learned_qa", {})
+        key = _normalize_text(q) if "_normalize_text" in globals() else q.lower().strip()
+        qa[key] = a
         save_store(store)
-        return jsonify({"message": "لە یادگەدا پاشەکەوت کرا."})
+        return jsonify({"ok": True, "message": "پاشەکەوت کرا."})
     except Exception as e:
-        return jsonify({"message": f"Save error: {e}"}), 500
-
+        return jsonify({"ok": False, "message": f"هەڵە لە پاشەکەوتکردن: {e}"}), 500
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
