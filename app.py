@@ -367,7 +367,7 @@ button.danger:hover { background: #991b1b; }
 let lastTopic="", authToken=localStorage.getItem("neuron_token")||"", currentUser="";
 function authHeaders(x={}){const h=Object.assign({},x); if(authToken) h["Authorization"]="Bearer "+authToken; return h;}
 function applyRoleUI(u){currentUser=u||""; const ok=Boolean(currentUser); document.getElementById("roleBadge").innerText=ok?("بەڕێوەبەر: "+currentUser):"بەکارهێنەری ئاسایی"; ["btnTasks","btnStats","btnTeach","btnLogout"].forEach(id=>document.getElementById(id).classList.toggle("hidden",!ok)); document.getElementById("btnLogin").classList.toggle("hidden",ok); if(!ok) ["tasksPanel","statsPanel","teachPanel"].forEach(id=>document.getElementById(id).style.display="none");}
-async function checkSession(){if(!authToken){applyRoleUI("");return;} try{const r=await fetch("/api/auth/me",{headers:authHeaders()}); const d=await r.json(); if(d.authenticated&&d.user) applyRoleUI(d.user); else {authToken=""; localStorage.removeItem("neuron_token"); applyRoleUI("");}}catch(e){applyRoleUI("");}}
+async function checkSession(){if(!authToken){applyRoleUI("");return;} try{const r=await fetch("/api/auth/me",{headers:authHeaders()}); const txt=await r.text(); let d={}; try{d=JSON.parse(txt);}catch(_){addMessage("Server error ("+r.status+"): "+txt.slice(0,120),"bot","Error"); return;} if(d.authenticated&&d.user) applyRoleUI(d.user); else {authToken=""; localStorage.removeItem("neuron_token"); applyRoleUI("");}}catch(e){applyRoleUI("");}}
 function addMessage(t,s,m=""){const box=document.getElementById("messages"),d=document.createElement("div"); d.className="msg "+s; d.innerText=t; if(m){const el=document.createElement("div"); el.className="meta"; el.innerText=m; d.appendChild(el);} box.appendChild(d); box.scrollTop=box.scrollHeight;}
 function hideAllPanels(){["loginPanel","tasksPanel","statsPanel","teachPanel"].forEach(id=>document.getElementById(id).style.display="none");}
 function togglePanel(id,fn){if((id==="tasksPanel"||id==="statsPanel"||id==="teachPanel")&&!currentUser){addMessage("ئەم بەشە تایبەتە بە ئەوانەی چوونەژوورەوەیان کردووە.","bot","دەسەڵات"); id="loginPanel"; fn=null;} const el=document.getElementById(id),show=el.style.display!=="flex"; hideAllPanels(); if(show){el.style.display="flex"; if(fn)fn();}}
@@ -470,21 +470,24 @@ def api_stats():
 
 @app.route("/api/teach", methods=["POST"])
 def api_teach():
-    if not current_user():
-        from flask import jsonify
-        return jsonify({"message":"تەنها بەکارهێنەرانی چوونەژوورەوە دەتوانن ئەم کردارە بکەن."}),401
-    payload = request.get_json(silent=True) or {}
-    q = str(payload.get("question") or "").strip()
-    a = str(payload.get("answer") or "").strip()
-    if not q or not a:
-        return jsonify({"message": "پرسیار و وەڵام هەردووکیان پێویستن."}), 400
-    key = _normalize_text(q)
-    if not key:
-        return jsonify({"message": "دەقی پرسیارەکە گونجاو نییە."}), 400
-    store = load_store()
-    store["learned_qa"][key] = a
-    save_store(store)
-    return jsonify({"message": "لە یادگەدا پاشەکەوت کرا."})
+    try:
+        if not current_user():
+            from flask import jsonify
+            return jsonify({"message":"تەنها بەکارهێنەرانی چوونەژوورەوە دەتوانن ئەم کردارە بکەن."}),401
+        payload = request.get_json(silent=True) or {}
+        q = str(payload.get("question") or "").strip()
+        a = str(payload.get("answer") or "").strip()
+        if not q or not a:
+            return jsonify({"message": "پرسیار و وەڵام هەردووکیان پێویستن."}), 400
+        key = _normalize_text(q)
+        if not key:
+            return jsonify({"message": "دەقی پرسیارەکە گونجاو نییە."}), 400
+        store = load_store()
+        store["learned_qa"][key] = a
+        save_store(store)
+        return jsonify({"message": "لە یادگەدا پاشەکەوت کرا."})
+    except Exception as e:
+        return jsonify({"message": f"Save error: {e}"}), 500
 
 
 if __name__ == "__main__":
