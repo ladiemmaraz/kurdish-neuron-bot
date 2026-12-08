@@ -20,3 +20,4 @@ __pycache__/
 *.bak
 *.backup.json
 app.py.bak
+app.py.auto_bak
