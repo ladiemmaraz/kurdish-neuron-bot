@@ -19,3 +19,4 @@ __pycache__/
 .idea/
 *.bak
 *.backup.json
+app.py.bak
