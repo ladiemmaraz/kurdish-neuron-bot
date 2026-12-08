@@ -423,7 +423,10 @@ def api_chat():
     store["stats"]["total_messages"] += 1
     save_store(store)
     reply, source = answer_query(msg)
-    return jsonify({"reply": clean_bot_symbols(reply), "source": source})
+    clean_reply = clean_bot_symbols(reply)
+    if str(source or "").strip().lower() not in ("local", "سیستەم", "error", "هەڵە"):
+        _auto_learn_qa(msg, clean_reply, source)
+    return jsonify({"reply": clean_reply, "source": source})
 
 
 @app.route("/api/tasks", methods=["GET", "POST", "DELETE"])
@@ -491,3 +494,27 @@ def api_teach():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
     app.run(host="0.0.0.0", port=port)
+
+def _auto_learn_qa(q, a, src=""):
+    try:
+        q_clean = " ".join(str(q or "").strip().split())
+        a_clean = " ".join(str(a or "").strip().split())
+        if len(q_clean) < 4 or len(a_clean) < 20:
+            return
+        low_a = a_clean.lower()
+        if any(bad in low_a for bad in ["error", "هەڵە", "ببورە", "نەدۆزرایەوە"]):
+            return
+        with _lock:
+            st = load_store()
+            if not isinstance(st, dict):
+                st = {}
+            qa = st.setdefault("learned_qa", {})
+            key = _normalize_text(q_clean) if "_normalize_text" in globals() else q_clean.lower()
+            if key not in qa:
+                qa[key] = a_clean
+                if len(qa) > 500:
+                    first_key = next(iter(qa))
+                    del qa[first_key]
+                save_store_unlocked(st)
+    except Exception:
+        pass
